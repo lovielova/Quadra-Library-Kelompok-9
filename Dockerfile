@@ -7,22 +7,19 @@ COPY vite.config.js tailwind.config.js postcss.config.js ./
 COPY resources ./resources
 RUN npm run build
 
-# ---------- Stage 2: install dependensi PHP (Composer) ----------
-FROM composer:2 AS vendor
-WORKDIR /app
-COPY composer.json composer.lock ./
-RUN composer install --no-dev --prefer-dist --no-interaction --no-scripts \
-    --no-progress --optimize-autoloader --ignore-platform-reqs
-
-# ---------- Stage 3: runtime (PHP 8.2 + Apache) ----------
+# ---------- Stage 2: runtime (PHP 8.2 + Apache) ----------
 FROM php:8.2-apache
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libzip-dev libpng-dev libjpeg62-turbo-dev libfreetype6-dev curl unzip \
+        libzip-dev libpng-dev libjpeg62-turbo-dev libfreetype6-dev curl unzip git \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j"$(nproc)" pdo_mysql zip gd bcmath exif \
     && a2enmod rewrite \
     && rm -rf /var/lib/apt/lists/*
+
+# Pasang Composer lewat installer resmi, lalu pastikan benar-benar jalan
+RUN curl -fsSL https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer \
+    && composer --version
 
 # Document root Apache -> folder public Laravel
 ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
@@ -34,7 +31,13 @@ RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-av
 
 WORKDIR /var/www/html
 COPY . .
-COPY --from=vendor /app/vendor ./vendor
+
+# Install dependensi PHP langsung di image akhir
+ENV COMPOSER_ALLOW_SUPERUSER=1
+RUN composer install --no-dev --prefer-dist --no-interaction --no-scripts \
+    --no-progress --optimize-autoloader --ignore-platform-reqs \
+    && test -f vendor/autoload.php
+
 COPY --from=frontend /app/public/build ./public/build
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
